@@ -135,11 +135,11 @@ AGE_VERSION=1.1.1
 SOPS_VERSION=3.8.1
 
 # https://github.com/kubernetes/kubernetes/tree/master/CHANGELOG
-KUBECTL_VERSION=1.31.11
+KUBECTL_VERSION=1.35.11
 # https://github.com/helm/helm/releases
-HELM_VERSION=3.18.4
+HELM_VERSION=3.22.2
 # https://github.com/helmfile/helmfile/releases
-HELMFILE_VERSION=1.1.3
+HELMFILE_VERSION=1.8.7
 # https://github.com/rclone/rclone/releases
 RCLONE_VERSION=1.73.4
 # https://github.com/cli/cli/releases

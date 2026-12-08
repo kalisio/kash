@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
   - added `install_uv` to install uv Python package manager
   - added `setup_python_env` to create a Python environment based on pyproject.toml
   - added `build_and_publish_python_lib` to build and publish a Python package
@@ -36,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
 ### Changed
 
+  - `helmfile` bumped to `1.8.7`
+  - `helm` bumped to `3.22.2`
+  - `kubectl` bumped to `3.15.11`
   - `build_krawler_job` now names container images with k-<job> where job is extracted from package name
   - kubectl bumped to `1.28.13`
   - helm bumped to `3.14.4`
