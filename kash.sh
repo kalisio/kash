@@ -130,9 +130,9 @@ fi
 # https://github.com/mikefarah/yq/releases
 YQ_VERSION=4.40.5
 # https://github.com/FiloSottile/age/releases
-AGE_VERSION=1.1.1
+AGE_VERSION=1.4.0
 # https://github.com/getsops/sops/releases
-SOPS_VERSION=3.8.1
+SOPS_VERSION=3.13.3
 
 # https://github.com/kubernetes/kubernetes/tree/master/CHANGELOG
 KUBECTL_VERSION=1.35.11

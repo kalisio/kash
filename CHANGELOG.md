@@ -37,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
 ### Changed
 
+  - `sops` bumped to [3.13.3](https://github.com/getsops/sops/releases/tag/v3.13.3)
+  - `age` bumped to [1.4.0](https://github.com/FiloSottile/age/releases/tag/v1.4.0)
+  - `helmfile` bumped to `1.8.7`
   - `helmfile` bumped to `1.8.7`
   - `helm` bumped to `3.22.2`
   - `kubectl` bumped to `3.15.11`
