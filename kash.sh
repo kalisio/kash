@@ -2529,6 +2529,8 @@ resolve_build_filter_and_tag() {
 #   9. default node   10. default debian
 #   11. image name prefix (optional; prepended to the stripped package name,
 #       empty by default so behaviour is unchanged for existing callers)
+#   12. true to also publish the image as 'latest' on the default node/debian
+#       combo, for the highest stable release (optional, defaults to false)
 publish_images() {
     local ROOT="$1"
     local PREFIX="$2"
@@ -2541,6 +2543,7 @@ publish_images() {
     local DEF_NODE="$9"
     local DEF_DEBIAN="${10}"
     local IMAGE_PREFIX="${11:-}"
+    local LATEST="${12:-false}"
     local D PKG IMAGE_NAME
     for D in "$ROOT"/packages/"$PREFIX"*/; do
         [ -d "$D" ] || continue
@@ -2555,6 +2558,10 @@ publish_images() {
         if [ "$NODE_VER" = "$DEF_NODE" ] && [ "$DEBIAN_VER" = "$DEF_DEBIAN" ]; then
             docker tag "$IMAGE_NAME:$IMAGE_TAG" "$IMAGE_NAME:$SHORT_TAG"
             docker push "$IMAGE_NAME:$SHORT_TAG"
+            if [ "$LATEST" = true ]; then
+                docker tag "$IMAGE_NAME:$IMAGE_TAG" "$IMAGE_NAME:latest"
+                docker push "$IMAGE_NAME:latest"
+            fi
         fi
         end_group "Publishing $IMAGE_NAME:$IMAGE_TAG ..."
     done
