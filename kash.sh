@@ -799,6 +799,31 @@ get_git_tag() {
     esac
 }
 
+# Tells whether a released version is the highest stable version of the
+# repository, ie. whether its images should also be tagged 'latest'.
+# Released versions are read from the remote git tags (works on shallow
+# checkouts). Pre-release versions (eg. 1.2.0-rc.1) are never 'latest'.
+# Returns 0 if VERSION is the highest one, 1 otherwise (or if the remote tags
+# cannot be listed, so that 'latest' is never moved by mistake).
+# Arg1: the repository root
+# Arg2: the released version (eg. 1.2.3)
+# Arg3: the git tag prefix before the version (eg. 'v' or '@kalisio/krawler@')
+is_latest_release() {
+    local REPO_ROOT="$1"
+    local VERSION="$2"
+    local TAG_PREFIX="$3"
+    [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 1
+    local TAGS
+    if ! TAGS=$(git -C "$REPO_ROOT" ls-remote --tags --refs origin 2>/dev/null); then
+        echo "-> Warning: unable to list remote tags, 'latest' will not be updated" >&2
+        return 1
+    fi
+    local HIGHEST
+    HIGHEST=$( { printf '%s\n' "$TAGS" | sed -n "s|^.*refs/tags/${TAG_PREFIX}||p"; echo "$VERSION"; } \
+        | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+    [ "$HIGHEST" = "$VERSION" ]
+}
+
 # Returns the current git branch (might be empty string if on a tag and repo was checked out with --depth 1)
 # Arg1: the repository root
 get_git_branch() {
@@ -2136,6 +2161,13 @@ build_job() {
 
     if [ "$PUBLISH" = true ]; then
         docker push "$IMAGE_NAME:$IMAGE_TAG"
+        # The highest stable release is also published as 'latest'
+        if [ -n "$GIT_TAG" ] && is_latest_release "$REPO_DIR" "$VERSION" "v"; then
+            local LATEST_TAG="latest"
+            [ -n "$JOB_VARIANT" ] && LATEST_TAG="$JOB_VARIANT-latest"
+            docker tag "$IMAGE_NAME:$IMAGE_TAG" "$IMAGE_NAME:$LATEST_TAG"
+            docker push "$IMAGE_NAME:$LATEST_TAG"
+        fi
     fi
 
     docker logout "$REGISTRY_URL"
@@ -2236,6 +2268,13 @@ build_krawler_job() {
 
     if [ "$PUBLISH" = true ]; then
         docker push "$IMAGE_NAME:$IMAGE_TAG"
+        # The highest stable release is also published as 'latest'
+        if [ -n "$GIT_TAG" ] && is_latest_release "$WORKSPACE_ROOT" "$VERSION" "$JOB@"; then
+            local LATEST_TAG="latest"
+            [ -n "$JOB_VARIANT" ] && LATEST_TAG="$JOB_VARIANT-latest"
+            docker tag "$IMAGE_NAME:$IMAGE_TAG" "$IMAGE_NAME:$LATEST_TAG"
+            docker push "$IMAGE_NAME:$LATEST_TAG"
+        fi
     fi
 
     docker logout "$REGISTRY_URL"
@@ -2594,6 +2633,8 @@ run_package_tests() {
 #   1. ROOT_DIR       2. package prefix (eg. krawler-)
 #   3. registry URL   4. image namespace (eg. kalisio)
 #   5. IMAGE_TAG      6. image name prefix (eg. k-)
+#   7. true to also publish each image as 'latest' (or '<variant>-latest'),
+#      for the highest stable release (optional, defaults to false)
 publish_job_images() {
     local ROOT="$1"
     local PREFIX="$2"
@@ -2601,7 +2642,8 @@ publish_job_images() {
     local NAMESPACE="$4"
     local IMAGE_TAG="$5"
     local IMAGE_PREFIX="$6"
-    local D PKG IMAGE KEY ITAG
+    local LATEST="${7:-false}"
+    local D PKG IMAGE KEY ITAG LTAG
     for D in "$ROOT"/packages/"$PREFIX"*/; do
         [ -f "$D/package.json" ] || continue
         PKG=$(basename "$D")
@@ -2609,13 +2651,19 @@ publish_job_images() {
         while IFS= read -r KEY; do
             if [ "$KEY" = "build" ]; then
                 ITAG="$IMAGE_TAG"
+                LTAG="latest"
             else
                 ITAG="${KEY#build:}-$IMAGE_TAG"
+                LTAG="${KEY#build:}-latest"
             fi
             # Only publish images that this run actually built.
             docker image inspect "$IMAGE:$ITAG" > /dev/null 2>&1 || continue
             begin_group "Publishing $IMAGE:$ITAG ..."
             docker push "$IMAGE:$ITAG"
+            if [ "$LATEST" = true ]; then
+                docker tag "$IMAGE:$ITAG" "$IMAGE:$LTAG"
+                docker push "$IMAGE:$LTAG"
+            fi
             end_group "Publishing $IMAGE:$ITAG ..."
         done < <(jq -r '.scripts // {} | keys[] | select(. == "build" or startswith("build:"))' "$D/package.json")
     done
