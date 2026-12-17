@@ -2074,7 +2074,7 @@ get_job_krawler_version() {
 # 5. the registry username to use
 # 6. the file containing the registry password
 # 7. true to push the built container on the registry
-# 8. the krawler image tag (defaults = latest)
+# 8. the krawler image tag (defaults = dev)
 build_job() {
     local REPO_DIR="$1"
     local IMAGE_PREFIX="$2"
@@ -2083,7 +2083,7 @@ build_job() {
     local REGISTRY_USERNAME="$5"
     local REGISTRY_PASSWORD_FILE="$6"
     local PUBLISH="$7"
-    local KRAWLER_TAG="${8:-latest}"
+    local KRAWLER_TAG="${8:-dev}"
 
     ## Init workspace
     ##
@@ -2110,7 +2110,7 @@ build_job() {
 
     local DOCKERFILE="dockerfile"
     local IMAGE_NAME="$REGISTRY_URL/$IMAGE_PREFIX/$JOB"
-    local IMAGE_TAG="latest"
+    local IMAGE_TAG="dev"
 
     # If building from a tag, make a tagged image and use specified krawler
     if [ -n "$GIT_TAG" ]; then
@@ -2201,10 +2201,9 @@ build_krawler_job() {
     local JOB_BARE_NAME="${JOB##*/}"
     local IMAGE_NAME="$REGISTRY_URL/$IMAGE_PREFIX/k-${JOB_BARE_NAME##*krawler-}"
     # On non-release builds (no git tag), the suffix used for the published
-    # image defaults to "latest" but can be overridden via JOB_DEFAULT_TAG
-    # (used by krawler-ekosystem to publish :dev during the transition with
-    # the legacy single-job CI). Release builds always use $VERSION.
-    local DEFAULT_TAG="${JOB_DEFAULT_TAG:-latest}"
+    # image defaults to "dev" (continuous development image) but can be
+    # overridden via JOB_DEFAULT_TAG. Release builds always use $VERSION.
+    local DEFAULT_TAG="${JOB_DEFAULT_TAG:-dev}"
     local IMAGE_TAG="$DEFAULT_TAG"
     if [ -n "$GIT_TAG" ]; then
         IMAGE_TAG="$VERSION"
