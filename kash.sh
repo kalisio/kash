@@ -161,6 +161,10 @@ MONGODB8_VERSION=8.0.10
 # https://docs.sonarsource.com/sonarqube-server/latest/analyzing-source-code/scanners/sonarscanner/
 SONAR_SCANNER_CLI_VERSION=6.2.1.4610
 
+# https://github.com/aquasecurity/trivy/releases
+TRIVY_VERSION=0.77.0
+TRIVY_SHA256=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+
 # Install yq in ~/.local/bin
 # Arg1: a writable folder where to write downloaded files
 install_yq() {
@@ -587,6 +591,47 @@ ensure_gh() {
     if [ "$RC" -ne 0 ]; then
         mkdir -p "$TMP_DIR/dl"
         install_gh "$TMP_DIR/dl"
+    fi
+}
+
+# Install trivy in ~/.local/bin
+# NOTE: the archive checksum is pinned in TRIVY_SHA256 instead of being read from the release
+# checksums file, so that a compromised release cannot be installed (see CVE-2026-33634).
+# Expected args:
+#  1. a writable folder where to write downloaded files
+install_trivy() {
+    local DL_ROOT=$1
+    local DL_PATH="$DL_ROOT/trivy"
+    if [ ! -d "$DL_PATH" ]; then
+        mkdir -p "$DL_PATH" && cd "$DL_PATH"
+        curl -OLsS https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz
+        cd ~-
+    fi
+    cd "$DL_PATH"
+    # Always check the archive before extracting it, even if it was downloaded earlier
+    echo "${TRIVY_SHA256}  trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" | sha256sum --check --quiet
+    tar xf trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz
+    cp trivy ~/.local/bin
+    cd ~-
+}
+
+# Call this to ensure trivy is available in the pinned version (TRIVY_VERSION)
+# NOTE: fails if another trivy version is found in the PATH (see CVE-2026-33634)
+ensure_trivy() {
+    set +e
+    command -v trivy >/dev/null 2>&1
+    local RC=$?
+    set -e
+    if [ "$RC" -ne 0 ]; then
+        mkdir -p "$TMP_DIR/dl"
+        install_trivy "$TMP_DIR/dl"
+    fi
+
+    local VERSION
+    VERSION=$(trivy --version | head -n 1)
+    if [ "$VERSION" != "Version: ${TRIVY_VERSION}" ]; then
+        echo "Expected trivy ${TRIVY_VERSION} but found '$VERSION' ($(command -v trivy))"
+        return 1
     fi
 }
 
@@ -1193,6 +1238,119 @@ slack_e2e_report() {
     elif [ -n "$SCREEN_LINK" ]; then
         MESSAGE+=" (<${SCREEN_LINK}|screenshots>)"
     fi
+
+    slack_color_log "$SLACK_WEBHOOK" "$MESSAGE" "$COLOR"
+}
+
+### Trivy
+###
+
+# Scan a folder with trivy (vulnerabilities, secrets and misconfigurations) and write the full report as json.
+# The scan never fails because of findings: use trivy_report to fail on a severity threshold.
+# Expected args:
+#  1. the folder to scan
+#  2. the json report file to write
+#  3+. optional extra trivy arguments (eg. --skip-dirs node_modules --ignorefile .trivyignore.yaml)
+trivy_scan_fs() {
+    local SRC_DIR="$1"
+    local REPORT_FILE="$2"
+    shift 2
+
+    ensure_trivy
+    trivy fs --scanners vuln,secret,misconfig --format json --output "$REPORT_FILE" --exit-code 0 "$@" "$SRC_DIR"
+}
+
+# Generate an html report from a trivy json report, print the issues in the logs
+# and fail if issues of the given severities are found.
+# The default html template (templates/trivy-html.tpl) sorts issues by severity, CRITICAL first,
+# and also lists secrets, which trivy's own html template does not.
+# Expected args:
+#  1. the trivy json report
+#  2. the html report file to write
+#  3. the severities that make the function fail (eg. CRITICAL,HIGH), empty to never fail
+#  4. optional html template (defaults to kash templates/trivy-html.tpl)
+trivy_report() {
+    local REPORT_FILE="$1"
+    local HTML_FILE="$2"
+    local FAIL_SEVERITIES="$3"
+    local TEMPLATE="${4:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/templates/trivy-html.tpl}"
+
+    ensure_trivy
+    trivy convert --format template --template "@$TEMPLATE" --output "$HTML_FILE" "$REPORT_FILE"
+
+    if [ -n "$FAIL_SEVERITIES" ]; then
+        # Only print the blocking issues, the html report has them all
+        trivy convert --format table --scanners vuln,secret,misconfig --severity "$FAIL_SEVERITIES" --exit-code 1 "$REPORT_FILE"
+    else
+        trivy convert --format table --scanners vuln,secret,misconfig "$REPORT_FILE"
+    fi
+}
+
+# Print the number of issues by severity found in a trivy json report
+# (eg. CRITICAL: 13, HIGH: 97, MEDIUM: 130, LOW: 25, UNKNOWN: 0), to be used in a slack message for instance.
+# NOTE: a vulnerability is counted once for each package it affects
+# Expected args:
+#  1. the trivy json report
+trivy_summary() {
+    local REPORT_FILE="$1"
+
+    ensure_yq
+    local SUMMARY=""
+    local SEVERITY
+    local COUNT
+    for SEVERITY in CRITICAL HIGH MEDIUM LOW UNKNOWN; do
+        COUNT=$(yq -p json -o yaml "[.Results[] | (.Vulnerabilities, .Misconfigurations, .Secrets) | .[]? | select(.Severity == \"$SEVERITY\")] | length" "$REPORT_FILE")
+        SUMMARY+="${SUMMARY:+, }$SEVERITY: $COUNT"
+    done
+    echo "$SUMMARY"
+}
+
+# Report a trivy scan result to a slack channel: repository, branch, number of issues by severity,
+# and links to the CI run and to the reports.
+# Expected args:
+#  1. the slack webhook where to push the report
+#  2. the trivy json report (can be missing if the scan did not run)
+#  3. the exit code of the scan (0 = success, anything else is failure)
+#  4. optional link to the reports (eg. the CI artifact url)
+slack_trivy_report() {
+    local SLACK_WEBHOOK="$1"
+    local REPORT_FILE="$2"
+    local RET_CODE="$3"
+    local REPORTS_URL="${4:-}"
+
+    local STATUS="success"
+    local COLOR="#2eb886"
+    if [ "$RET_CODE" != "0" ]; then STATUS="failed"; COLOR="#a30200"; fi
+
+    local REPOSITORY
+    local REF
+    local RUN_URL
+    case "$CI_ID" in
+        github)
+            REPOSITORY="$GITHUB_REPOSITORY"
+            REF="$GITHUB_REF_NAME"
+            RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            ;;
+        gitlab)
+            REPOSITORY="$CI_PROJECT_PATH"
+            REF="$CI_COMMIT_REF_NAME"
+            RUN_URL="$CI_PIPELINE_URL"
+            ;;
+        *)
+            echo "slack_trivy_report only works on CI (github or gitlab)"
+            return 0
+            ;;
+    esac
+
+    local MESSAGE="*$REPOSITORY*: Trivy scan $STATUS *@$REF*"
+    if [ -f "$REPORT_FILE" ]; then
+        MESSAGE+=" ($(trivy_summary "$REPORT_FILE"))"
+    fi
+    MESSAGE+=" (<$RUN_URL|run>"
+    if [ -n "$REPORTS_URL" ]; then
+        MESSAGE+=", <$REPORTS_URL|reports>"
+    fi
+    MESSAGE+=")"
 
     slack_color_log "$SLACK_WEBHOOK" "$MESSAGE" "$COLOR"
 }
