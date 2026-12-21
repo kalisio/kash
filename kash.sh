@@ -619,8 +619,9 @@ install_trivy() {
         cd ~-
     fi
     cd "$DL_PATH"
-    # Always check the archive before extracting it, even if it was downloaded earlier
-    echo "${TRIVY_SHA256}  trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" | sha256sum --check --quiet
+    # Always check the archive before extracting it, even if it was downloaded earlier.
+    # Explicit return: 'set -e' is ignored when the caller runs us in a condition (eg. 'cmd || ...')
+    echo "${TRIVY_SHA256}  trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" | sha256sum --check --quiet || { cd ~-; return 1; }
     tar xf trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz
     cp trivy ~/.local/bin
     cd ~-
@@ -635,7 +636,7 @@ ensure_trivy() {
     set -e
     if [ "$RC" -ne 0 ]; then
         mkdir -p "$TMP_DIR/dl"
-        install_trivy "$TMP_DIR/dl"
+        install_trivy "$TMP_DIR/dl" || return 1
     fi
 
     local VERSION
@@ -1267,12 +1268,28 @@ trivy_scan_fs() {
     local REPORT_FILE="$2"
     shift 2
 
-    ensure_trivy
+    ensure_trivy || return 1
     trivy fs --scanners vuln,secret,misconfig --format json --output "$REPORT_FILE" --exit-code 0 "$@" "$SRC_DIR"
 }
 
-# Generate an html report from a trivy json report, print the issues in the logs
-# and fail if issues of the given severities are found.
+# Scan a container image with trivy (vulnerabilities and secrets) and write the full report as json.
+# The image is looked up locally first (docker daemon), then in its remote registry.
+# The scan never fails because of findings: use trivy_report to fail on a severity threshold.
+# Expected args:
+#  1. the image to scan (eg. kalisio/kapture:dev-node24-bookworm)
+#  2. the json report file to write
+#  3+. optional extra trivy arguments (eg. --ignore-unfixed)
+trivy_scan_image() {
+    local IMAGE="$1"
+    local REPORT_FILE="$2"
+    shift 2
+
+    ensure_trivy || return 1
+    trivy image --scanners vuln,secret --format json --output "$REPORT_FILE" --exit-code 0 "$@" "$IMAGE"
+}
+
+# Generate an html report from a trivy json report, then either print the blocking issues in the logs
+# and fail if issues of the given severities are found, or only print the number of issues by severity.
 # The default html template (templates/trivy-html.tpl) sorts issues by severity, CRITICAL first,
 # and also lists secrets, which trivy's own html template does not.
 # Expected args:
@@ -1286,14 +1303,15 @@ trivy_report() {
     local FAIL_SEVERITIES="$3"
     local TEMPLATE="${4:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/templates/trivy-html.tpl}"
 
-    ensure_trivy
+    ensure_trivy || return 1
     trivy convert --format template --template "@$TEMPLATE" --output "$HTML_FILE" "$REPORT_FILE"
 
     if [ -n "$FAIL_SEVERITIES" ]; then
         # Only print the blocking issues, the html report has them all
         trivy convert --format table --scanners vuln,secret,misconfig --severity "$FAIL_SEVERITIES" --exit-code 1 "$REPORT_FILE"
     else
-        trivy convert --format table --scanners vuln,secret,misconfig "$REPORT_FILE"
+        # Report only: a full table can be thousands of lines long (eg. for an image), the html report has them all
+        echo "-> $(trivy_summary "$REPORT_FILE")"
     fi
 }
 
