@@ -319,7 +319,18 @@ install_node24() {
 }
 
 # Install node26, requires nvm to be installed
+# NOTE: official node 26 binaries are linked against libatomic.so.1 which
+# minimal images (eg. debian:12 used on CI) do not provide
 install_node26() {
+    case "$OS_ID" in
+        debian | ubuntu)
+            if ! dpkg -s libatomic1 >/dev/null 2>&1; then
+                sudo apt-get update && sudo apt-get --no-install-recommends --yes install libatomic1
+            fi
+            ;;
+        *)
+            ;;
+    esac
     bash -i -c "nvm install $NODE26_VERSION"
 }
 
