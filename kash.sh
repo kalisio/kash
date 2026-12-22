@@ -1315,6 +1315,28 @@ trivy_report() {
     fi
 }
 
+# Convert a trivy json report to SARIF, eg. to upload it to Github code scanning (Security tab).
+# The report gets the given category: Github requires a distinct one for each report of the same tool.
+# Locations are made relative to the scanned folder, which should be the repository root for a fs scan.
+# Expected args:
+#  1. the trivy json report
+#  2. the sarif file to write
+#  3. the category of the results (eg. trivy-fs, trivy-image-kapture)
+#  4. optional severities to include (defaults to CRITICAL,HIGH: code scanning alerts are meant to be acted upon)
+trivy_sarif_report() {
+    local REPORT_FILE="$1"
+    local SARIF_FILE="$2"
+    local CATEGORY="$3"
+    local SEVERITIES="${4:-CRITICAL,HIGH}"
+
+    ensure_trivy || return 1
+    ensure_yq
+    trivy convert --format sarif --severity "$SEVERITIES" --output "$SARIF_FILE" "$REPORT_FILE"
+    # trivy convert sets the base of the paths to the json report location, drop it to keep the paths
+    # relative to the repository root. The category goes in automationDetails.id as '<category>/'.
+    yq -i -p json -o json "del(.runs[].originalUriBaseIds) | del(.runs[].results[].locations[].physicalLocation.artifactLocation.uriBaseId) | .runs[].automationDetails.id = \"$CATEGORY/\"" "$SARIF_FILE"
+}
+
 # Print the number of issues by severity found in a trivy json report
 # (eg. CRITICAL: 13, HIGH: 97, MEDIUM: 130, LOW: 25, UNKNOWN: 0), to be used in a slack message for instance.
 # NOTE: a vulnerability is counted once for each package it affects

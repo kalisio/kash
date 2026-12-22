@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - added `install_trivy` and `ensure_trivy` to install Trivy
   - added `trivy_scan_fs`, `trivy_report` and `trivy_summary` to scan a folder with Trivy, generate reports and fail on a severity threshold
   - added `trivy_scan_image` to scan a container image with Trivy
+  - added `trivy_sarif_report` to convert a Trivy report to SARIF for Github code scanning
   - added `slack_trivy_report` to report a Trivy scan result (summary, links to the run and the reports) to a slack channel
   - added `templates/trivy-html.tpl`, a Trivy html report template sorted by severity that also lists secrets
   - added `install_uv` to install uv Python package manager
