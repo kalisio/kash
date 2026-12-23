@@ -1363,11 +1363,13 @@ trivy_summary() {
 #  2. the trivy json report (can be missing if the scan did not run)
 #  3. the exit code of the scan (0 = success, anything else is failure)
 #  4. optional link to the reports (eg. the CI artifact url)
+#  5. optional title of the scan, to tell several reports apart (defaults to 'Trivy scan')
 slack_trivy_report() {
     local SLACK_WEBHOOK="$1"
     local REPORT_FILE="$2"
     local RET_CODE="$3"
     local REPORTS_URL="${4:-}"
+    local TITLE="${5:-Trivy scan}"
 
     local STATUS="success"
     local COLOR="#2eb886"
@@ -1393,7 +1395,7 @@ slack_trivy_report() {
             ;;
     esac
 
-    local MESSAGE="*$REPOSITORY*: Trivy scan $STATUS *@$REF*"
+    local MESSAGE="*$REPOSITORY*: $TITLE $STATUS *@$REF*"
     if [ -f "$REPORT_FILE" ]; then
         MESSAGE+=" ($(trivy_summary "$REPORT_FILE"))"
     fi
